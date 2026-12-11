@@ -2,7 +2,7 @@
 
 ## What this repository does
 
-This repository contains GitHub Actions workflows and customization scripts for building OpenWrt/Lean's LEDE firmware for HC5661, Newifi D2, and RE-SP-01B. It does not contain the OpenWrt source tree; workflows clone that source and apply this repository's changes there.
+This repository contains GitHub Actions workflows and customization scripts for building OpenWrt/Lean's LEDE firmware for HC5661, HC5661A, Newifi D2, and RE-SP-01B. It does not contain the OpenWrt source tree; workflows clone that source and apply this repository's changes there.
 
 ## Where changes belong
 

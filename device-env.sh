@@ -59,7 +59,12 @@ case $1 in
         SEQ_FILE="testSeq/openwrt-hc5661a.ini"
         ;;
     7)
-        # undefined
+        DEVICE_TAG="Lean's LEDE - HC5661A"
+        REPO_USE=coolsnowwolf/lede
+        REPO_BRANCH=master
+        DIY_P2_SH="diy-part2/[Lean's LEDE]HC5661A-part2.sh"
+        DEPENDS=$(curl -fsSL "https://gist.githubusercontent.com/1-1-2/38e424cd9da729f72fa4a495d23271ea/raw/lean's%2520lede")
+        SEQ_FILE="testSeq/lean's lede-hc5661a.ini"
         ;;
     *)
         echo "input error"
