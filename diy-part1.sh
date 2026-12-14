@@ -21,7 +21,10 @@
 # add feeds
 #=========================================
 if [ -e feeds.conf.default ]; then
-    cat >> feeds.conf.default << EOF
+    if grep -Eq '^[[:space:]]*src-git[[:space:]]+helloworld([[:space:]]|$)' feeds.conf.default; then
+        echo '默认源配置文件[feeds.conf.default]已包含 helloworld 源，跳过重复添加'
+    else
+        cat >> feeds.conf.default << EOF
 # src-git openclash https://github.com/vernesong/OpenClash.git;master
 # src-git helloworld https://github.com/fw876/helloworld
 # src-git passwall https://github.com/xiaorouji/openwrt-passwall
@@ -33,7 +36,8 @@ if [ -e feeds.conf.default ]; then
 src-git helloworld https://github.com/fw876/helloworld.git
 
 EOF
-    echo 已增补内容至默认源配置文件[feeds.conf.default]
+        echo 已增补内容至默认源配置文件[feeds.conf.default]
+    fi
     echo ===========feeds.conf.default===========
     cat feeds.conf.default
     echo ====================================

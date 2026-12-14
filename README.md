@@ -21,7 +21,9 @@
 
 暂无更多适配计划
 
-HC5661A 云编译：在 `Build Image` 工作流中选择设备编号 `6`（OpenWrt）或 `7`（Lean's LEDE），并使用 `clean` 配置。该设备暂只启用精简 profile，以适应 16 MB 闪存；OpenWrt 默认固定使用 `v24.10.4`，Lean's LEDE 默认使用 `master`。指定 `commit_sha` 时则使用指定提交。
+HC5661A 云编译：在 `Build Image` 工作流中选择设备编号 `7`（Lean's LEDE，推荐）或 `6`（OpenWrt），并使用 `clean` 配置。
+- 编号 `7`（Lean's LEDE）：16 MB 精简中文 LuCI 配置（含 `uhttpd` 与 `/cgi-bin/clientsOnline.cgi`），默认网关 `192.168.2.1`、主机名 `Sichuang`、时区 `Asia/Shanghai`、默认开启 Wi-Fi `Sichuang_QunKong`（密码 `12345678`），后台默认密码 `password`。
+- 编号 `6`（OpenWrt）：默认固定使用 `v24.10.4` 官方精简配置；指定 `commit_sha` 时则使用指定提交。
 
 ——如果能帮到你，那是我的荣幸——
 
