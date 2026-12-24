@@ -21,9 +21,9 @@
 
 暂无更多适配计划
 
-HC5661A 云编译：在 `Build Image` 工作流中选择设备编号 `7`（Lean's LEDE，推荐）或 `6`（OpenWrt），并使用 `clean` 配置。
-- 编号 `7`（Lean's LEDE）：16 MB 精简中文 LuCI 配置（含 `uhttpd` 与 `/cgi-bin/clientsOnline.cgi`），默认网关 `192.168.2.1`、主机名 `Sichuang`、时区 `Asia/Shanghai`、默认开启 Wi-Fi `Sichuang_QunKong`（密码 `12345678`），后台默认密码 `password`。
-- 编号 `6`（OpenWrt）：默认固定使用 `v24.10.4` 官方精简配置；指定 `commit_sha` 时则使用指定提交。
+HC5661A 云编译：在 `Build Image` 工作流中选择设备编号 `7`（Lean's LEDE，推荐）或 `6`（OpenWrt），并使用 `clean` 配置。两者均固化以下群控默认配置与无线互通修复：默认网关 `192.168.2.1`、主机名 `Sichuang`、时区 `Asia/Shanghai`、精简中文 LuCI（含 `uhttpd`、`iwinfo` 与 `/cgi-bin/clientsOnline.cgi`）、默认开启 Wi-Fi `Sichuang_QunKong`（密码 `12345678`，2.4G 信道 `1` / `HT20` / 地区 `CN`），修复 `netifd-wireless.sh` 隐式注入 `ap_isolate=1` 的问题，默认关闭 AP 隔离并启用群控低延迟无线参数（`multicast_to_unicast=0`、`isolate=0`、`disassoc_low_ack=0`、`dtim_period=1`、`uapsd=0`、`hostapd_bss_options='ap_isolate=0'`），同时提供保留配置升级兜底脚本 `99-qunkong-wireless`。
+- 编号 `7`（Lean's LEDE）：16 MB 精简中文 LuCI 配置（裁剪额外大体积插件），通过 `netifd` 补丁固化无线互通修复，后台默认密码 `password`。
+- 编号 `6`（OpenWrt）：默认固定使用 `v24.10.4`（指定 `commit_sha` 时则使用指定提交），直接修补 `netifd-wireless.sh` 与 `mac80211.uc`。
 
 ——如果能帮到你，那是我的荣幸——
 

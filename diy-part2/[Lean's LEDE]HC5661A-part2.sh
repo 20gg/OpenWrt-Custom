@@ -13,8 +13,14 @@ if [ ! -d target/linux/ramips/mt76x8 ]; then
     exit 1
 fi
 
+PYTHON_BIN="$(command -v python3 || command -v python || true)"
+if [ -z "$PYTHON_BIN" ]; then
+    echo "python3 or python is required to apply Lean's LEDE patches." >&2
+    exit 1
+fi
+
 #=========================================
-# 系统默认配置修改（沿用原 HC5661 定制风格）
+# 1. 系统默认配置修改（沿用原 HC5661 定制风格）
 #=========================================
 CONFIG_GENERATE=""
 if [ -f package/base-files/files/bin/config_generate ]; then
@@ -40,24 +46,220 @@ fi
 echo "修改机器名称为 Sichuang"
 sed -i "s/hostname='LEDE'/hostname='Sichuang'/g" "$CONFIG_GENERATE"
 
-MAC80211_SH="package/kernel/mac80211/files/lib/wifi/mac80211.sh"
-if [ -f "$MAC80211_SH" ]; then
-    echo "修改默认 Wi-Fi：开启无线，SSID=Sichuang_QunKong，WPA2 密码=12345678，地区=CN"
-    if grep -q 'ssid="LEDE"' "$MAC80211_SH"; then
-        sed -i 's/\[ -n "\$ssid" \] || ssid="LEDE"/[ -n "$ssid" ] || ssid="Sichuang_QunKong"\n\t[ -n "$key" ] || key="12345678"/' "$MAC80211_SH"
-        sed -i 's/\[ -n "\$country" \] || country="US"/[ -n "$country" ] || country="CN"/' "$MAC80211_SH"
-        sed -i 's/\[ -n "\$encryption" \] || encryption="none"/[ -n "$encryption" ] || encryption="psk2"/' "$MAC80211_SH"
-    else
-        sed -i '/set wireless\.default_radio\${devidx}\.ssid=LEDE/a\\t\t\tset wireless.default_radio${devidx}.key=12345678' "$MAC80211_SH"
-        sed -i 's/ssid=LEDE/ssid=Sichuang_QunKong/g' "$MAC80211_SH"
-        sed -i 's/encryption=none/encryption=psk2/g' "$MAC80211_SH"
-    fi
+grep -q "192\.168\.2\.1" "$CONFIG_GENERATE"
+grep -q "timezone='CST-8'" "$CONFIG_GENERATE"
+grep -q "zonename='Asia/Shanghai'" "$CONFIG_GENERATE"
+grep -q "hostname='Sichuang'" "$CONFIG_GENERATE"
+
+#=========================================
+# 2. 修复 netifd-wireless.sh 隐式注入 ap_isolate=1 的根因
+#=========================================
+NETIFD_WIRELESS_SH=""
+if [ -f package/network/config/wifi-scripts/files/lib/netifd/netifd-wireless.sh ]; then
+    NETIFD_WIRELESS_SH="package/network/config/wifi-scripts/files/lib/netifd/netifd-wireless.sh"
+elif [ -f package/network/config/netifd/files/lib/netifd/netifd-wireless.sh ]; then
+    NETIFD_WIRELESS_SH="package/network/config/netifd/files/lib/netifd/netifd-wireless.sh"
+fi
+
+if [ -n "$NETIFD_WIRELESS_SH" ]; then
+    echo "修复 $NETIFD_WIRELESS_SH 中 _wireless_set_brsnoop_isolation 读取 multicast_to_unicast 的作用域 bug"
+    "$PYTHON_BIN" - "$NETIFD_WIRELESS_SH" <<'PY'
+import sys
+
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8", newline="") as f:
+    text = f.read()
+
+if "cfg_multicast_to_unicast" in text:
+    print("netifd-wireless.sh patch already applied, skipping.")
+    sys.exit(0)
+
+old = """_wireless_set_brsnoop_isolation() {
+\tlocal multicast_to_unicast="$1"
+\tlocal isolate
+
+\tjson_get_vars isolate proxy_arp
+
+\t[ ${isolate:-0} -gt 0 -o -z "$network_bridge" ] && return
+\t[ ${multicast_to_unicast:-1} -gt 0 -o ${proxy_arp:-0} -gt 0 ] && json_add_boolean isolate 1
+}"""
+
+new = """_wireless_set_brsnoop_isolation() {
+\tlocal multicast_to_unicast="$1"
+\tlocal isolate cfg_multicast_to_unicast
+
+\tjson_get_vars isolate proxy_arp
+\tjson_get_var cfg_multicast_to_unicast multicast_to_unicast
+\t[ -n "$cfg_multicast_to_unicast" ] && multicast_to_unicast="$cfg_multicast_to_unicast"
+
+\t[ ${isolate:-0} -gt 0 -o -z "$network_bridge" ] && return
+\t[ ${multicast_to_unicast:-1} -gt 0 -o ${proxy_arp:-0} -gt 0 ] && json_add_boolean isolate 1
+}"""
+
+if old not in text:
+    raise RuntimeError(f"Expected _wireless_set_brsnoop_isolation block not found in {path}")
+
+text = text.replace(old, new, 1)
+with open(path, "w", encoding="utf-8", newline="\n") as f:
+    f.write(text)
+PY
+    sh -n "$NETIFD_WIRELESS_SH"
+elif [ -f package/network/config/netifd/Makefile ]; then
+    echo "为 netifd 添加 200-fix-brsnoop-isolation-multicast-to-unicast.patch 补丁"
+    mkdir -p package/network/config/netifd/patches
+    cat > package/network/config/netifd/patches/200-fix-brsnoop-isolation-multicast-to-unicast.patch <<'EOF'
+Subject: netifd: respect config multicast_to_unicast in brsnoop isolation
+
+--- a/scripts/netifd-wireless.sh
++++ b/scripts/netifd-wireless.sh
+@@ -301,9 +301,11 @@
+ 
+ _wireless_set_brsnoop_isolation() {
+ 	local multicast_to_unicast="$1"
+-	local isolate
++	local isolate cfg_multicast_to_unicast
+ 
+ 	json_get_vars isolate proxy_arp
++	json_get_var cfg_multicast_to_unicast multicast_to_unicast
++	[ -n "$cfg_multicast_to_unicast" ] && multicast_to_unicast="$cfg_multicast_to_unicast"
+ 
+ 	[ ${isolate:-0} -gt 0 -o -z "$network_bridge" ] && return
+ 	[ ${multicast_to_unicast:-1} -gt 0 -o ${proxy_arp:-0} -gt 0 ] && json_add_boolean isolate 1
+EOF
 else
-    echo "Warning: $MAC80211_SH not found, skipping Wi-Fi defaults patch." >&2
+    echo "Cannot find netifd-wireless.sh or package/network/config/netifd/Makefile in Lean's LEDE source tree." >&2
+    exit 1
 fi
 
 #=========================================
-# 生成 HC5661A 16MB 最小精简中文 LuCI 配置
+# 3. 定制默认无线生成脚本 mac80211.sh
+#=========================================
+MAC80211_SH="package/kernel/mac80211/files/lib/wifi/mac80211.sh"
+if [ ! -f "$MAC80211_SH" ]; then
+    echo "Cannot find $MAC80211_SH." >&2
+    exit 1
+fi
+
+echo "修改默认 Wi-Fi：开启无线，SSID=Sichuang_QunKong，WPA2 密码=12345678，地区=CN，2.4G 信道=1，关闭 AP 隔离与低延迟优化"
+"$PYTHON_BIN" - "$MAC80211_SH" <<'PY'
+import sys
+
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8", newline="") as f:
+    text = f.read()
+
+if '[ -n "$ssid" ] || ssid="LEDE"' in text or '[ -n "$ssid" ] || ssid="Sichuang_QunKong"' in text:
+    replacements = [
+        (
+            '[ -n "$ssid" ] || ssid="LEDE"',
+            '[ -n "$ssid" ] || ssid="Sichuang_QunKong"\n\t[ -n "$key" ] || key="12345678"',
+        ),
+        (
+            '[ -n "$country" ] || country="US"',
+            '[ -n "$country" ] || country="CN"\n\t[ "$band" = "2g" ] && channel="1"',
+        ),
+        (
+            '[ -n "$encryption" ] || encryption="none"',
+            '[ -n "$encryption" ] || encryption="psk2"',
+        ),
+        (
+            "\t\tset wireless.${iface}.disabled='0'",
+            """\t\tset wireless.${iface}.disabled='0'
+\t\tset wireless.${iface}.multicast_to_unicast='0'
+\t\tset wireless.${iface}.isolate='0'
+\t\tset wireless.${iface}.disassoc_low_ack='0'
+\t\tset wireless.${iface}.dtim_period='1'
+\t\tset wireless.${iface}.uapsd='0'
+\t\tadd_list wireless.${iface}.hostapd_bss_options='ap_isolate=0'""",
+        ),
+    ]
+    for old, new in replacements:
+        if new in text:
+            continue
+        if old not in text:
+            raise RuntimeError(f"Expected snippet not found in {path}: {old}")
+        text = text.replace(old, new, 1)
+elif "set wireless.default_radio${devidx}.ssid=LEDE" in text or "set wireless.default_radio${devidx}.ssid=Sichuang_QunKong" in text:
+    replacements = [
+        (
+            "set wireless.default_radio${devidx}.ssid=LEDE",
+            """set wireless.default_radio${devidx}.ssid=Sichuang_QunKong
+\t\t\tset wireless.default_radio${devidx}.key=12345678
+\t\t\tset wireless.default_radio${devidx}.multicast_to_unicast=0
+\t\t\tset wireless.default_radio${devidx}.isolate=0
+\t\t\tset wireless.default_radio${devidx}.disassoc_low_ack=0
+\t\t\tset wireless.default_radio${devidx}.dtim_period=1
+\t\t\tset wireless.default_radio${devidx}.uapsd=0
+\t\t\tadd_list wireless.default_radio${devidx}.hostapd_bss_options=ap_isolate=0""",
+        ),
+        (
+            "set wireless.default_radio${devidx}.encryption=none",
+            "set wireless.default_radio${devidx}.encryption=psk2",
+        ),
+    ]
+    for old, new in replacements:
+        if new in text:
+            continue
+        if old not in text:
+            raise RuntimeError(f"Expected legacy snippet not found in {path}: {old}")
+        text = text.replace(old, new, 1)
+else:
+    raise RuntimeError(f"Unsupported mac80211.sh format in {path}")
+
+with open(path, "w", encoding="utf-8", newline="\n") as f:
+    f.write(text)
+PY
+
+sh -n "$MAC80211_SH"
+
+#=========================================
+# 4. 保留配置升级兜底脚本（仅调整 AP 接口）
+#=========================================
+mkdir -p files/etc/uci-defaults
+cat > files/etc/uci-defaults/99-qunkong-wireless <<'EOF'
+#!/bin/sh
+
+[ -f /etc/config/wireless ] || exit 0
+
+. /lib/functions.sh
+
+has_ap_isolate_zero=0
+
+check_bss_opt() {
+	[ "$1" = "ap_isolate=0" ] && has_ap_isolate_zero=1
+}
+
+patch_ap_iface() {
+	local cfg="$1"
+	local mode
+
+	config_get mode "$cfg" mode
+	[ "$mode" = "ap" ] || return 0
+
+	uci -q set "wireless.${cfg}.multicast_to_unicast=0"
+	uci -q set "wireless.${cfg}.isolate=0"
+	uci -q set "wireless.${cfg}.disassoc_low_ack=0"
+	uci -q set "wireless.${cfg}.dtim_period=1"
+	uci -q set "wireless.${cfg}.uapsd=0"
+
+	has_ap_isolate_zero=0
+	config_list_foreach "$cfg" hostapd_bss_options check_bss_opt
+	if [ "$has_ap_isolate_zero" -eq 0 ]; then
+		uci -q add_list "wireless.${cfg}.hostapd_bss_options=ap_isolate=0"
+	fi
+}
+
+config_load wireless
+config_foreach patch_ap_iface wifi-iface
+uci -q commit wireless
+
+exit 0
+EOF
+chmod +x files/etc/uci-defaults/99-qunkong-wireless
+sh -n files/etc/uci-defaults/99-qunkong-wireless
+
+#=========================================
+# 5. 生成 HC5661A 16MB 最小精简中文 LuCI 配置
 #=========================================
 rm -f .config .config.old
 cat >> .config <<'EOF'
@@ -71,9 +273,10 @@ CONFIG_TARGET_ROOTFS_SQUASHFS=y
 CONFIG_STRIP_KERNEL_EXPORTS=y
 # CONFIG_USE_MKLIBS is not set
 
-# 仅保留精简中文 LuCI + uhttpd（支持网页后台与 clientsOnline.cgi）
+# 仅保留精简中文 LuCI + uhttpd + iwinfo（支持网页后台与 clientsOnline.cgi）
 CONFIG_PACKAGE_luci=y
 CONFIG_PACKAGE_uhttpd=y
+CONFIG_PACKAGE_iwinfo=y
 CONFIG_PACKAGE_default-settings=y
 CONFIG_LUCI_LANG_zh_Hans=y
 CONFIG_PACKAGE_luci-theme-bootstrap=y

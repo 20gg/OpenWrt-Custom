@@ -22,7 +22,7 @@ json_array="["
 first=1
 
 for mac in $mac_list; do
-    ip=$(awk -v m="$mac" 'NR > 1 && tolower($4) == tolower(m) { print $1; exit }' /proc/net/arp 2>/dev/null)
+    ip=$(awk -v m="$mac" 'NR > 1 && $3 != "0x0" && tolower($4) == tolower(m) { print $1; exit }' /proc/net/arp 2>/dev/null)
     if [ -n "$ip" ]; then
         # 过滤掉 IP 末尾是 100 的地址
         case "$ip" in
