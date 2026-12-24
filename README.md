@@ -21,7 +21,9 @@
 
 暂无更多适配计划
 
-HC5661A 云编译：在 `Build Image` 工作流中选择设备编号 `6` 和 `clean` 配置。该设备暂只启用官方精简 profile，默认固定使用 OpenWrt `v24.10.4`；指定 `commit_sha` 时则使用指定提交。
+HC5661A 云编译：在 `Build Image` 工作流中选择设备编号 `6` 和 `clean` 配置。默认固定使用 OpenWrt `v24.10.4`（指定 `commit_sha` 时则使用指定提交），包含以下群控默认配置：
+- 系统与后台：默认网关 `192.168.2.1`、主机名 `Sichuang`、时区 `Asia/Shanghai`、16 MB 精简中文 LuCI（含 `uhttpd`、`iwinfo` 与 `/cgi-bin/clientsOnline.cgi`）。
+- 无线与互通优化：默认开启 Wi-Fi `Sichuang_QunKong`（密码 `12345678`，2.4G 信道 `1` / `HT20` / 地区 `CN`），修复 `netifd-wireless.sh` 隐式注入 `ap_isolate=1` 的问题，默认关闭 AP 隔离并启用群控低延迟无线参数（`multicast_to_unicast=0`、`isolate=0`、`disassoc_low_ack=0`、`dtim_period=1`、`uapsd=0`、`hostapd_bss_options='ap_isolate=0'`），同时提供保留配置升级兜底脚本 `99-qunkong-wireless`。
 
 ——如果能帮到你，那是我的荣幸——
 

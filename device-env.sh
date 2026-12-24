@@ -67,7 +67,7 @@ case $1 in
 esac
 
 # 检查是否已经指定 COMMIT_SHA 了
-if [ $COMMIT_SHA == 'latest' ]; then
+if [ "${COMMIT_SHA:-latest}" = 'latest' ]; then
     USE_COMMIT_SHA='latest'
 else
     USE_COMMIT_SHA=$COMMIT_SHA
