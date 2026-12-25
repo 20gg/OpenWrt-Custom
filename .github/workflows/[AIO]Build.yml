@@ -100,14 +100,41 @@ jobs:
         $GITHUB_WORKSPACE/device-env.sh ${{ inputs.device_choice }}
 
     - name: Initialize Environment
+      timeout-minutes: 20
       env:
         DEBIAN_FRONTEND: noninteractive
+        NEEDRESTART_MODE: a
+        NEEDRESTART_SUSPEND: 1
       run: |
+        echo "[1/4] Cleaning runner disk..."
         sudo rm -rf /etc/apt/sources.list.d/* /usr/share/dotnet /usr/local/lib/android /opt/ghc
-        sudo -E apt-get -qq update
-        sudo -E apt-get -qq install $DEPENDS 
-        sudo -E apt-get -qq autoremove --purge
-        sudo -E apt-get -qq clean
+
+        APT_NET_OPTS=(
+          -q
+          -o Acquire::ForceIPv4=true
+          -o Acquire::Retries=3
+          -o Acquire::http::Timeout=30
+          -o Acquire::https::Timeout=30
+          -o DPkg::Lock::Timeout=120
+        )
+        APT_INSTALL_OPTS=(
+          -y
+          "${APT_NET_OPTS[@]}"
+          -o Dpkg::Progress-Fancy=0
+          -o Dpkg::Options::=--force-confdef
+          -o Dpkg::Options::=--force-confold
+        )
+
+        echo "[2/4] Updating apt package index..."
+        sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a NEEDRESTART_SUSPEND=1 \
+          apt-get "${APT_NET_OPTS[@]}" update </dev/null
+
+        echo "[3/4] Installing build dependencies..."
+        sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a NEEDRESTART_SUSPEND=1 \
+          apt-get "${APT_INSTALL_OPTS[@]}" install $DEPENDS </dev/null
+
+        echo "[4/4] Cleaning apt cache and preparing /workdir..."
+        sudo env DEBIAN_FRONTEND=noninteractive apt-get -q clean </dev/null
         # docker image prune -a -f
         sudo timedatectl set-timezone "$TZ"
         sudo mkdir -p /workdir
