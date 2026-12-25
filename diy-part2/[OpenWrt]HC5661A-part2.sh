@@ -164,6 +164,7 @@ set ${si}.isolate='0'
 set ${si}.disassoc_low_ack='0'
 set ${si}.dtim_period='1'
 set ${si}.uapsd='0'
+set ${si}.max_inactivity='15'
 add_list ${si}.hostapd_bss_options='ap_isolate=0'""",
     ),
 ]
@@ -180,45 +181,125 @@ with open(path, "w", encoding="utf-8", newline="\n") as f:
 PY
 
 #=========================================
-# 4. 保留配置升级兜底脚本（仅调整 AP 接口）
+# 4. 配置 DHCP 顺序自增分配（192.168.2.101 起共 150 个地址）
+#=========================================
+DHCP_CONF="package/network/services/dnsmasq/files/dhcp.conf"
+if [ ! -f "$DHCP_CONF" ]; then
+    echo "Cannot find $DHCP_CONF." >&2
+    exit 1
+fi
+
+echo "修改 $DHCP_CONF：启用 sequential_ip=1，设置 LAN 地址池 start=101、limit=150"
+"$PYTHON_BIN" - "$DHCP_CONF" <<'PY'
+import re
+import sys
+
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8", newline="") as f:
+    text = f.read()
+
+lines = text.splitlines(keepends=True)
+
+def patch_section(lines, header_re, updates):
+    start_idx = None
+    end_idx = len(lines)
+    for i, line in enumerate(lines):
+        if start_idx is None:
+            if header_re.match(line):
+                start_idx = i
+        elif re.match(r"^\s*config\s+", line):
+            end_idx = i
+            break
+    if start_idx is None:
+        raise RuntimeError(f"Section matching {header_re.pattern} not found in {path}")
+
+    section = lines[start_idx:end_idx]
+    insert_pos = 1
+    for opt, val in updates:
+        opt_re = re.compile(rf"^(\s*option\s+{re.escape(opt)}\s+).*$")
+        found = False
+        for j in range(1, len(section)):
+            m = opt_re.match(section[j])
+            if m:
+                eol = "\n" if section[j].endswith("\n") else ""
+                section[j] = f"{m.group(1)}{val}{eol}"
+                found = True
+                break
+        if not found:
+            section.insert(insert_pos, f"\toption {opt}\t{val}\n")
+            insert_pos += 1
+
+    return lines[:start_idx] + section + lines[end_idx:]
+
+lines = patch_section(
+    lines,
+    re.compile(r"^\s*config\s+dnsmasq(\s|$)"),
+    [("sequential_ip", "1")],
+)
+lines = patch_section(
+    lines,
+    re.compile(r"^\s*config\s+dhcp\s+['\"]?lan['\"]?(\s|$)"),
+    [("start", "101"), ("limit", "150")],
+)
+
+out = "".join(lines)
+if out and not out.endswith("\n"):
+    out += "\n"
+with open(path, "w", encoding="utf-8", newline="\n") as f:
+    f.write(out)
+PY
+
+grep -qE "option[[:space:]]+sequential_ip[[:space:]]+'?1'?" "$DHCP_CONF"
+grep -qE "option[[:space:]]+start[[:space:]]+'?101'?" "$DHCP_CONF"
+
+#=========================================
+# 5. 保留配置升级兜底脚本（仅调整 AP 接口与 DHCP）
 #=========================================
 mkdir -p files/etc/uci-defaults
 cat > files/etc/uci-defaults/99-qunkong-wireless <<'EOF'
 #!/bin/sh
 
-[ -f /etc/config/wireless ] || exit 0
-
-. /lib/functions.sh
-
-has_ap_isolate_zero=0
-
-check_bss_opt() {
-	[ "$1" = "ap_isolate=0" ] && has_ap_isolate_zero=1
-}
-
-patch_ap_iface() {
-	local cfg="$1"
-	local mode
-
-	config_get mode "$cfg" mode
-	[ "$mode" = "ap" ] || return 0
-
-	uci -q set "wireless.${cfg}.multicast_to_unicast=0"
-	uci -q set "wireless.${cfg}.isolate=0"
-	uci -q set "wireless.${cfg}.disassoc_low_ack=0"
-	uci -q set "wireless.${cfg}.dtim_period=1"
-	uci -q set "wireless.${cfg}.uapsd=0"
+if [ -f /etc/config/wireless ]; then
+	. /lib/functions.sh
 
 	has_ap_isolate_zero=0
-	config_list_foreach "$cfg" hostapd_bss_options check_bss_opt
-	if [ "$has_ap_isolate_zero" -eq 0 ]; then
-		uci -q add_list "wireless.${cfg}.hostapd_bss_options=ap_isolate=0"
-	fi
-}
 
-config_load wireless
-config_foreach patch_ap_iface wifi-iface
-uci -q commit wireless
+	check_bss_opt() {
+		[ "$1" = "ap_isolate=0" ] && has_ap_isolate_zero=1
+	}
+
+	patch_ap_iface() {
+		local cfg="$1"
+		local mode
+
+		config_get mode "$cfg" mode
+		[ "$mode" = "ap" ] || return 0
+
+		uci -q set "wireless.${cfg}.multicast_to_unicast=0"
+		uci -q set "wireless.${cfg}.isolate=0"
+		uci -q set "wireless.${cfg}.disassoc_low_ack=0"
+		uci -q set "wireless.${cfg}.dtim_period=1"
+		uci -q set "wireless.${cfg}.uapsd=0"
+		uci -q set "wireless.${cfg}.max_inactivity=15"
+
+		has_ap_isolate_zero=0
+		config_list_foreach "$cfg" hostapd_bss_options check_bss_opt
+		if [ "$has_ap_isolate_zero" -eq 0 ]; then
+			uci -q add_list "wireless.${cfg}.hostapd_bss_options=ap_isolate=0"
+		fi
+	}
+
+	config_load wireless
+	config_foreach patch_ap_iface wifi-iface
+	uci -q commit wireless
+fi
+
+if [ -f /etc/config/dhcp ]; then
+	uci -q set dhcp.@dnsmasq[0].sequential_ip='1'
+	uci -q set dhcp.lan.start='101'
+	uci -q set dhcp.lan.limit='150'
+	uci -q commit dhcp
+fi
 
 exit 0
 EOF
@@ -226,7 +307,7 @@ chmod +x files/etc/uci-defaults/99-qunkong-wireless
 sh -n files/etc/uci-defaults/99-qunkong-wireless
 
 #=========================================
-# 5. 生成 HC5661A 16MB 群控精简中文 LuCI 配置
+# 6. 生成 HC5661A 16MB 群控精简中文 LuCI 配置
 #=========================================
 rm -f .config .config.old
 cat >> .config <<'EOF'
